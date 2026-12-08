@@ -1,0 +1,50 @@
+name: Build TFB 125 Desktop Pro
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'TFB125_Desktop_Pro_Source.zip'
+      - '.github/workflows/build-windows.yml'
+jobs:
+  unpack-and-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Find and extract uploaded ZIP automatically
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter '*.zip' -File |
+            Where-Object { $_.Name -match 'TFB125|Desktop|Source' } |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $zip) { throw 'No TFB125 project ZIP found in repository root.' }
+          $dest = Join-Path $env:RUNNER_TEMP 'tfb125-src'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dest -Force
+          $proj = Get-ChildItem -Path $dest -Filter 'TFB125.Desktop.csproj' -Recurse -File | Select-Object -First 1
+          if (-not $proj) { throw 'TFB125.Desktop.csproj was not found after extraction.' }
+          "PROJECT_DIR=$($proj.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Restore and publish Windows EXE
+        shell: pwsh
+        run: |
+          dotnet restore "$env:PROJECT_DIR/TFB125.Desktop.csproj"
+          dotnet publish "$env:PROJECT_DIR/TFB125.Desktop.csproj" -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true -o "$env:GITHUB_WORKSPACE/publish"
+      - name: Package EXE
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE/release" | Out-Null
+          Compress-Archive -Path "$env:GITHUB_WORKSPACE/publish/*" -DestinationPath "$env:GITHUB_WORKSPACE/release/TFB125_Desktop_Pro_Windows.zip" -Force
+      - name: Upload EXE and release package
+        uses: actions/upload-artifact@v4
+        with:
+          name: TFB125-Desktop-Pro-Windows
+          path: |
+            publish/TFB125.Desktop.exe
+            release/TFB125_Desktop_Pro_Windows.zip
+          if-no-files-found: error
